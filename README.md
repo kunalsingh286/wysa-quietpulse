@@ -1,6 +1,6 @@
 # QuietPulse — Personalised Nudge Engine (Wysa Concept · Problem 2)
 
-**Live Demo:** https://kunalsingh286.github.io/wysa-quietpulse/  
+**Live Demo:** https://wysa-quietpulse.vercel.app/  
 **PM Brief & AI Log:** [SUBMISSION_BRIEF.md](./SUBMISSION_BRIEF.md)
 
 An independent **Product & Insights Intern** submission tackling **Problem 2: Personalised Nudges** from the Wysa Product & Insights Intern assignment.
