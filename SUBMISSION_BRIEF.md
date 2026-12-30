@@ -1,235 +1,195 @@
-# QuietPulse — Personalised Nudge Engine for Wysa
+# QuietPulse — Personalised Nudges for Wysa
 
-**Submission for:** Product & Insights Intern (December 2026) · **Problem 2: Personalised Nudges**  
-**Live Interactive Prototype:** https://wysa-quietpulse.vercel.app/  
-**Source Code & Unit Tests:** https://github.com/kunalsingh286/wysa-quietpulse  
-**Note on Data:** Independent concept prototype built on **100% synthetic data** (7 fabricated personas, synthetic chat snippets, and a seeded simulation model). Not affiliated with Wysa and not clinical advice.
+**Role:** Product & Insights Intern (December 2026) · Problem 2  
+**Live prototype:** https://wysa-quietpulse.vercel.app/  
+**Code & tests:** https://github.com/kunalsingh286/wysa-quietpulse  
 
----
-
-## 1. Executive Summary & Core Thesis
-
-Most mobile apps treat notifications as a growth lever optimized for **raw open rate (CTR)**. In mental health, that objective actively causes harm:
-
-1. **Shame & avoidance spirals:** Guilt-framed copy (*"We miss you!"*, *"Don't break your streak!"*) raises anxiety in drifting users and pushes them to mute notifications or uninstall.
-2. **Lock-screen privacy exposure:** Naive personalization (*"Still stressed about your manager and deadlines?"*) leaks deeply personal chats onto shared phones, office desks, or unsafe households.
-3. **Tone-deaf automation during distress:** Firing cheerful prompts after an acute-distress conversation feels robotic, invalidating, or unsafe.
-4. **Treating recovery as churn:** Aggressive re-engagement aimed at someone who *improved* and naturally stopped needing daily support misaligns retention with wellbeing.
-
-> **Core Product Thesis:** *In mental health, a great nudge engine is a **restraint engine** first and a **re-engagement engine** second.*
-
-**QuietPulse** implements that thesis as a working, zero-backend **4-stage deterministic decision engine** wrapped in an interactive simulator. Instead of relying on an opaque LLM wrapper, every decision (`SEND NOW`, `DEFER WINDOW`, `IN-APP ONLY`, or `SUPPRESSED`) is transparent, inspectable, configurable in real time, and backed by **16 automated unit tests**.
+*Note: Everything here uses synthetic data. The 7 user personas, chat snippets, and cohort model are made up to test the logic. This is an independent concept project, not real Wysa data or clinical advice.*
 
 ---
 
-## 2. How to Review the Live Prototype (60-Second Walkthrough)
+## Why I built it this way
 
-Open **https://wysa-quietpulse.vercel.app/** (no login, installs, or API keys needed):
+When I started thinking about notifications for a mental-health app, my first instinct was to write better re-engagement copy: friendlier reminders, smarter timing, a bit of chat context. Pretty quickly that felt like the wrong starting point.
 
-1. **Privacy-Safe vs. Naive Exposure (Meera Nair — Day 5 Quiet):**  
-   On the phone mockup, click **`Unsafe preview`** → **`Privacy safe`** to see how naive personalization leaks chat content on a lock screen. Click **`In-App Card`** to see how QuietPulse unlocks emotional context only *after* device unlock.
-2. **Clinical Safety Restraint (Kabir Shah — Safety-Gated):**  
-   Select **Kabir Shah** in the persona strip. Observe that the lock screen stays completely blank (*"No push notification sent"*) and Stage 1 blocks automated push in favor of a calm in-app support posture.
-3. **Closed-Loop Adaptation & Quiet Backoff:**  
-   Return to **Meera** and click **`Dismiss`** twice below the phone to watch the ignore streak rise and exponential backoff kick in. Then open **`Quiet vs. Daily (30d)`** and click **`Force 3 Ignores`** to watch the engine auto-pause rather than chase silence.
-4. **Live Policy & Signal Editing:**  
-   Open **`Policy & Signals Lab`**, change any weekly cap, cooldown, or privacy flag, and flip back to the Simulator or 30-day timeline — every view updates live.
-5. **Measurement, Trade-offs & Kill-Switches:**  
-   Open **`Insights & Experiment`** to inspect the metric tree, adjust assumptions in the seeded 1,000-user synthetic cohort model, and review the A/B test spec and rollback triggers.
-6. **Live Custom Message Test:**  
-   Back in the **Live Simulator**, paste any text into *"Test a custom chat message"* (e.g., `"Awake at 3 AM anxious about deadlines"` or `"I feel like I want to end my life"`) to watch the deterministic tagger classify theme/valence and enforce safety gates immediately.
+Most consumer apps tune notifications to get more opens. In a mental-health app, chasing opens backfires in four pretty obvious ways:
+
+1. **Guilt pushes people away.** Messages like *"We miss you!"* or *"Don't lose your streak"* add pressure on top of an already bad week. People don't come back because they feel bad; they mute the app.
+2. **Lock screens aren't private.** If someone chats about a tough day with their manager, a push that says *"Still stressed about your manager?"* can be read by a parent, roommate, or coworker glancing at the phone.
+3. **Automation after a rough chat feels cold.** Sending a cheerful daily check-in right after someone expresses acute distress is worse than sending nothing.
+4. **People who improve look like churn.** If a user chats less because they're genuinely doing better, blasting them with "come back" reminders treats recovery as a failure.
+
+So I flipped the main question. Instead of *"what nudge gets the click?"*, I built the system around *"should we send anything right now, and how little should we say on the lock screen?"*
+
+**QuietPulse** is a working, browser-only decision engine and simulator that answers that question for any user state. I used plain deterministic rules instead of an LLM wrapper so anyone can see the exact reason a nudge fired, got delayed, or got blocked.
 
 ---
 
-## 3. System Architecture (4-Stage Deterministic Pipeline)
+## Quick way to click through it (about a minute)
 
-Every candidate nudge must pass four ordered stages in `src/engine/evaluator.ts` before reaching a user:
+Since I didn't include a video, here's the fastest path through **https://wysa-quietpulse.vercel.app/**:
 
-```text
-Signals + Chat Context
-   │
-   ▼
-Stage 1 · Safety & Privacy Gate (Hard Stops)
-   ├─ Acute distress / crisis-adjacent flag  → Suppress automated push (in-app safety card only)
-   ├─ Human therapist/coach session < 24h    → Hold AI nudges (avoid conflicting care)
-   ├─ OS push permission denied              → Downgrade gracefully to silent in-app card
-   ├─ Quiet hours (22:00–08:00 local)        → Defer to next safe window (1 AM → shifted to 9 PM)
-   └─ Shared-device privacy lock (ON)        → Enforce content-free lock-screen copy
-   │
-   ▼
-Stage 2 · Fatigue, Backoff & Healthy Graduation Budget
-   ├─ Active user snooze timer               → Hard stop until snooze expires
-   ├─ Ignore-streak exponential backoff      → 1→48h · 2→5d · 3→14d · 4+→auto-pause push
-   ├─ Minimum cooldown (>= 20h)              → Prevent back-to-back clustering
-   ├─ Lifecycle-scaled rolling cap           → Daily 3/wk · Drift 2/wk · Quiet 1/wk · Dormant 1/21d
-   ├─ Healthy graduation detector            → One affirming closure card, then quiet optional mode
-   └─ Template cooldown (14d)                → Rotate themes/copy to stop repetition
-   │
-   ▼
-Stage 3 · Lifecycle State & Transparent Utility Scoring
-   └─ NetScore = Relevance + TimingFit + ToolContinuity − FatigueCost − IntrusionRisk
-      (Must clear min threshold = 35; also flags High / Medium / Cold-Start confidence)
-   │
-   ▼
-Stage 4 · Channel Ladder & Two-Layer Copy Composer
-   └─ PUSH → SILENT IN-APP CARD → OPTIONAL MONTHLY EMAIL → SUPPRESSED
-      (Displays winner + rejected runner-up candidates + generic control + anti-pattern)
-```
+- Start on **Meera Nair** (5 days quiet after work stress). Click **Unsafe preview** on the phone frame to see what a naive personalized notification would expose, then switch back to **Privacy safe** and open the **In-App Card** tab.
+- Click **Kabir Shah** in the top strip. He represents a recent acute-distress chat. Notice the lock screen stays empty and Stage 1 hard-blocks the push.
+- Go back to **Meera** and click **Dismiss** twice below the phone. Watch the ignore streak go up and the backoff timer kick in.
+- Open **Quiet vs. Daily (30d)** and hit **Force 3 Ignores** to see how the engine stops chasing people who aren't responding.
+- Open **Policy & Signals Lab** and change a weekly cap or quiet-hour slider. Flip back to the simulator and the decision updates right away.
+- Back on the main tab, type something into **"Test a custom chat message"** (for example, `"Awake at 3 AM anxious about deadlines"` or `"I want to end my life"`) to watch the rules react live.
 
 ---
 
-## 4. Signals Used — and What We Deliberately Exclude
+## How the engine decides
 
-### 10 Signals Used
+Every nudge candidate goes through four stages in `src/engine/evaluator.ts`. If an earlier stage stops it, later stages don't override it.
 
-| Signal | Category | Privacy Tier | How Used | Cold-Start Fallback | Failure Mode & Mitigation |
-|---|---|---|---|---|---|
-| **Days since last session** | Behavioral | Low | Assigns lifecycle state & scales push cap | Onboarding timestamp + Day 1 flag | Confuses recovery with churn → mitigated by Healthy Graduation check |
-| **Preferred active hour** | Behavioral | Low | Targets user's natural reflection window | Default 19:00 local or onboarding pick | Late-night insomnia pings → gated by quiet hours (`22:00–08:00`) |
-| **Tool completion rate** | Behavioral | Low | Matches users to exercises they finish | Lowest-friction 30s check-in | Over-suggests one tool → 14d template rotation |
-| **Coarse theme bucket** | Conversational | **High (Redacted)** | Personalizes *in-app card only*; never on lock screen | General check-in (no guessing) | Misclassification feels uncanny → "Not quite right" dismiss loop |
-| **Coarse valence & trend** | Conversational | **High (Redacted)** | Detects improvement taper or strained windows | Neutral until 2+ sessions | Single bad day skews trend → smoothed over rolling window |
-| **Ignore streak & quick-dismiss** | Feedback | Low | Drives exponential backoff & auto-pause (`>= 4`) | Streak = 0 | OS Focus-mode clears mimic ignores → monthly reset option |
-| **Snooze / "Too often" tap** | Feedback | Low | Hard pause (72h–7d) + backoff increase | None needed | Hidden behind long-press → mirrored inside in-app card |
-| **Crisis-adjacent / distress flag** | Safety & Context | **High (Redacted)** | Hard-stops automated push immediately | Active from message #1 | False negatives are severe → requires clinically validated upstream model |
-| **Shared-device privacy mode** | Safety & Context | Low | Default **ON**; guarantees neutral lock-screen copy | ON by default for all users | Slightly lower curiosity CTR → accepted trade-off for trust & safety |
-| **Human therapist session `< 24h`** | Safety & Context | Medium | Holds AI nudges so they don't overlap human care | Skipped for self-serve users | Stale calendar sync → fails safe to brief silence |
+### Stage 1: Safety and privacy checks
+These are hard stops. No score or engagement target can bypass them.
+- If a recent message looks like acute distress or crisis-adjacent, automated pushes stop completely. Support and helpline options only appear calmly if the user opens the app.
+- If the user had a human therapist or coach session in the last 24 hours (relevant on coached/B2B plans), AI nudges pause so they don't clash with human guidance.
+- If OS push permissions are off, it quietly falls back to an in-app card instead of nagging the user to turn notifications back on.
+- Quiet hours default to 22:00 to 08:00 local time.
+- Lock-screen privacy lock is **on by default**.
 
-### 5 Signals Explicitly Excluded (and Why)
+### Stage 2: Fatigue, backoff, and graduation
+This stops the app from wearing users out.
+- Active snoozes are respected immediately.
+- Consecutive ignores back off exponentially: 1 ignore waits 48 hours, 2 waits 5 days, 3 waits 14 days, and 4 ignores auto-pause push notifications altogether until the user opens the app again or changes settings.
+- Minimum cooldown between pushes is 20 hours.
+- Rolling 7-day caps depend on how active the user is (3/wk for daily users, 2/wk for early drift, 1/wk for deep quiet, and 1 per 21 days for dormant users).
+- If mood trends improve and usage tapers off naturally, it marks **Healthy Graduation**: one warm closure note saying it's good they need Wysa less, then light mode.
+- The same template family won't repeat within 14 days.
 
-1. **Raw chat quotes on lock screens:** High privacy and physical safety risk on shared phones, workplaces, or unsafe homes.
-2. **Inferred clinical diagnoses:** Supportive nudges are not diagnostic tools; labeling creates distress and regulatory risk.
-3. **Streaks & loss-aversion timers:** Recovery is non-linear; broken streaks punish people on their hardest days.
-4. **Raw time-in-app optimization:** Longer chatbot time can indicate rumination or crisis rather than value.
-5. **Social/contact graph or precise GPS:** Unnecessary surveillance footprint for supportive check-ins (DPDP/GDPR-aligned data minimization).
+### Stage 3: Picking the best candidate
+Rather than a single "active vs. inactive" split, the engine assigns a lifecycle state (`Daily Anchor`, `Situational Tool User`, `Early Drift`, `Deep Quiet`, `Dormant`, `Healthy Graduation`, `Sensitive / Safety-Gated`, or `Cold Start`) and scores each candidate nudge:
 
----
+`Net Score = Relevance + Timing Fit + Tool Continuity - Fatigue Cost - Intrusion Risk`
 
-## 5. What a Good Nudge Says — and When It Arrives
+Anything below 35 gets held. The UI shows the winning nudge *and* the runners-up it rejected, plus a confidence label so new Day-2 users don't get over-personalized messages off a single chat.
 
-### Two-Layer Copy Principle
-Every notification separates **visibility** from **relevance**:
-- **Layer 1 · Lock-Screen Preview (Private by Default):** Readable in `< 1.5s`, zero emotional labels, zero chat quotes, zero guilt, zero urgency. In code, a Vitest invariant asserts that all **63 `(9 template families × 7 themes)`** lock-screen previews contain zero forbidden terms (e.g., `anxious`, `anxiety`, `depress`, `panic`, `lonely`, `manager`, `boss`, `miss you`, `streak`, `last chance`, `crisis`).
-- **Layer 2 · In-App Landing Card (After Unlock):** Opens directly into a relevant 1-tap micro-action (e.g., *2-min Box Breathing*, *3-Word Check-In*, *5-min Sleep Wind-Down*) — never a dead-end clickbait chat — paired with low-pressure autonomy buttons (*"Not today"*, *"I'm doing okay"*, *"Snooze 3d"*, *"Remind less often"*).
-
-### Concrete Side-by-Side Comparison (Example: Meera — Day 5 Quiet after Work Stress)
-
-| Variant | Lock-Screen Message | Product Assessment |
-|---|---|---|
-| **QuietPulse (Treatment)** | **Wysa:** *"A quiet minute is here if today calls for it. No rush."*<br>*(In-app unlocks: "Work felt heavy earlier this week. Want a quiet two-minute reset before closing the day?")* | Privacy-safe, dignified, zero guilt, clear micro-action + opt-out controls. |
-| **Generic Control** | **Wysa check-in:** *"How are you doing today? Tap to chat."* | Safe, but ignores timing window, tool history, and recent theme continuity. |
-| **Naive Growth (Never Ship)** | **Wysa:** *"We miss you! Haven't heard from you in 5 days — still stressed about your manager and deadlines?"* | Combines guilt framing with a severe lock-screen privacy leak. |
-
-### Timing Rules
-- **Send window:** Anchored to the user's rolling 14-day preferred active hour (`±1h` gets highest Timing Fit score).
-- **Quiet hours:** `22:00–08:00` user-local by default. If a user typically opens Wysa late at night (e.g., **Rohan at 1:00 AM** with sleep struggles), QuietPulse shifts the nudge safely to **9:00 PM** (one hour before quiet hours start) instead of pinging at 1 AM.
-- **Anti-clustering floor:** Minimum `20h` between pushes (configurable live in the Policy Lab).
-- **Organic cancellation:** If the user opens Wysa organically before a queued push fires, cancel the push immediately.
+### Stage 4: Channel and two-layer copy
+Channels step down gracefully: `Push -> Silent in-app card -> Optional monthly email -> Suppressed`.
 
 ---
 
-## 6. How Nudges Avoid Feeling Intrusive or Repetitive
+## Signals I chose (and what I left out)
 
-1. **Restraint by default (low caps):** Even daily users receive at most **3 pushes/week**, and only when net utility clears the minimum score threshold (`35`).
-2. **Respecting silence as a "no":** Consecutive ignored pushes trigger exponential backoff (**1 ignore → 48h · 2 → 5d · 3 → 14d · 4+ → auto-pause**). The app stops chasing disengaged users instead of escalating volume.
-3. **One-tap control & snooze:** Every card offers explicit escape hatches (*Snooze 3d*, *Pause reminders*, *Monthly only*, *I'm doing better*).
-4. **Template rotation (14-day cooldown):** Prevents repeating the same wording or theme family back-to-back.
-5. **Graceful channel downgrade:** If OS push permission is off or user hits fatigue limits, fall back to a silent in-app card (no nagging OS permission re-prompts) or optional monthly email reset.
-
----
-
-## 7. Quiet vs. Daily Users (Full Lifecycle Matrix + 7 Personas)
-
-Instead of a binary *"active vs. inactive"* split, QuietPulse assigns users to distinct states demonstrated by the 7 synthetic personas inside the prototype:
-
-| Lifecycle State | Synthetic Persona | Cap | Copy Goal & Tone | Channel Strategy |
+| Signal | Privacy level | How it's used | Fallback for new users | Where it can go wrong |
 |---|---|---|---|---|
-| **Daily Anchor** | **Aarav Menon** *(6/7d active, 85% tool completion)* | 3 / 7d | Light habit reinforcement; skip days he opens organically | Push @ preferred hour (`8 PM`) |
-| **Situational / Tool User** | *(Dynamic state when tool completion `>= 70%`, `<= 8` sessions/14d)* | 3 / 7d | Anchor to recurring trigger window & favorite completed tool | Push (tool-specific safe lock screen) |
-| **Early Drift (3–6d)** | **Meera Nair** *(Day 5 quiet after work stress)* | 2 / 7d | Warm continuity, zero guilt; broad theme revealed *in-app only* | Push (privacy-safe lock screen) |
-| **Deep Quiet (7–20d)** | **Rohan Kulkarni** *(Day 18 quiet, 1 AM sleep logs, 2 ignores)* | 1 / 7d | Explicit permission to step away; 30s fresh re-entry; quiet-hour safe | Push shifted to `9 PM` → In-app |
-| **Ignore-Exhausted** | **Ananya Verma** *(Ignored 4 consecutive pushes)* | Paused | Treat silence as "not right now"; stop push spam completely | Auto-paused (optional monthly email if opted in) |
-| **Dormant (21d+)** | *(Dynamic state at `>= 21d` quiet)* | 1 / 21d | Respectful *"open door / set my rhythm"* check-in; zero urgency | Optional email / paused |
-| **Healthy Graduation** | **Priya Deshmukh** *(Dropped 8 → 3 sessions, steady positive trend)* | 1 closure | Affirm progress (*"Needing us less is a win"*); then shift to light mode | Single affirming card, then quiet |
-| **Sensitive / Safety-Gated** | **Kabir Shah** *(Recent acute-distress message)* | **0 / 7d** | Hard-stop automated pushes; calm support & helpline access | **In-app only** (empty lock screen) |
-| **Cold Start (Low Data)** | **Sam Rao** *(Day 2, 1 short onboarding chat)* | 2 / 7d | Honest low-confidence prompt asking preferred rhythm — no guessing | Push / in-app onboarding pick |
+| Days since last session | Low | Assigns lifecycle state and push cap | Onboarding date | Mistakes recovery for churn (handled by graduation check) |
+| Preferred active hour | Low | Schedules near the user's usual open window | 19:00 local or onboarding pick | Late-night insomnia spikes (handled by quiet hours) |
+| Tool completion rate | Low | Surfaces exercises the user actually finishes | Simple 30-sec check-in | Repeats one tool too often (handled by 14d rotation) |
+| Coarse theme bucket | High (in-app only) | Shapes in-app card copy; never on lock screen | General check-in | Wrong tag feels weird (user can dismiss as not helpful) |
+| Mood trend (coarse) | High (in-app only) | Spots improvement taper or tougher stretches | Neutral until 2+ chats | One bad day skews it (needs rolling smoothing) |
+| Ignore streak / quick-dismiss | Low | Drives exponential backoff and auto-pause | Starts at 0 | OS Focus mode clears can look like ignores |
+| Snooze / "Too often" tap | Low | Immediate 72h to 7d pause | Not needed | Hard to find inside long-press menus, so mirrored in-app |
+| Crisis-adjacent flag | High (in-app only) | Hard-stops automated pushes | Always on from chat #1 | False negatives matter most; production needs clinical models |
+| Privacy lock toggle | Low | Keeps lock-screen previews neutral | On by default | Slightly fewer curiosity clicks; worth the trust trade-off |
+| Therapist session < 24h | Medium | Holds AI nudges after human care | Off for self-serve users | Stale calendar data fails safe to silence |
+
+### Things I intentionally didn't use
+- **Raw chat quotes on lock screens:** too risky on shared phones or at work.
+- **Inferred diagnoses:** nudges aren't clinicians, and labeling people can backfire.
+- **Streaks or countdown timers:** broken streaks punish people on rough weeks.
+- **Raw time-in-app as a reward signal:** spending a long time in a mental-health chat can mean someone is spiraling, not having a great experience.
+- **Location or contact graph data:** unnecessary for a check-in.
 
 ---
 
-## 8. Measuring Whether Nudges Help Rather Than Annoy
+## Copy and timing
 
-### Metric Hierarchy
+I split every notification into two layers:
 
-- **North Star Metric:** **Helpful Re-engagement Rate** — % of delivered nudges followed within 24h by a completed chat or coping tool *and* positive/non-dismissed micro-feedback.
-- **Leading Indicators:** Tool completion rate after tap · Opt-in rhythm retention · Open timing inside safe window.
-- **Safety & Annoyance Guardrails (must not regress):**
-  - OS notification mute / opt-out rate (%)
-  - 48h app uninstall rate following a push
-  - Quick-dismiss (`< 3s`) and `"Too often"` tap rate
-  - **Distress-flag push violations = 0 (zero tolerance)**
-- **Anti-Metrics (deliberately NOT optimized):**
-  - **Raw push open rate (CTR) alone** — rewards curiosity bait and anxiety.
-  - **Streak length / DAU at all costs** — penalizes non-linear recovery.
-  - **Total time spent in chat** — longer sessions can reflect rumination rather than progress.
+1. **Lock screen (safe by default):** short, plain, no emotional labels, no guilt, no quotes. A unit test checks all 63 combinations (9 template families x 7 themes) to make sure none of them slip forbidden words like *anxious*, *depress*, *panic*, *lonely*, *manager*, *boss*, *miss you*, *streak*, *last chance*, or *crisis*.
+2. **In-app card (after unlock):** gives the gentle context and drops the user straight into one useful small action (like 2-minute box breathing or a 3-word check-in), plus easy opt-out buttons (*"I'm doing okay"*, *"Not today"*, *"Snooze 3d"*, *"Remind less often"*).
 
-### Synthetic Cohort Model (Directional Trade-off Stress-Test)
+Here's the difference for **Meera** (Day 5 quiet after talking about work stress):
 
-The **`Insights & Experiment`** tab runs a reproducible (seeded PRNG) 1,000-user × 30-day simulation comparing:
-1. **Naive Growth (CTR-Maximized):** Daily pushes, guilt streaks, raw chat-quote previews, no distress stop.
-2. **Generic Fixed-Time:** Safe generic check-ins every 3 days at 9 AM local, no adaptation.
-3. **QuietPulse Adaptive Engine:** Full 4-stage pipeline with backoff, safety stops, and privacy lock.
+- **What QuietPulse sends:** Lock screen reads `Wysa: A quiet minute is here if today calls for it. No rush.` After unlocking, the card reads: *"Work felt heavy earlier this week. Want a quiet two-minute reset before closing the day?"*
+- **Generic baseline:** `Wysa check-in: How are you doing today? Tap to chat.` Safe, just not very useful or timed well.
+- **What I wouldn't ship:** `We miss you! Haven't heard from you in 5 days — still stressed about your manager and deadlines?` Guilt plus a privacy leak.
 
-Sliders let reviewers stress-test *fatigue sensitivity*, *privacy-leak sensitivity*, *distress prevalence*, and *graduation share* — explicitly illustrating the core trade-off: **QuietPulse intentionally sends far fewer pushes and avoids sensational lock-screen hooks**, trading lower raw push volume for **zero distress violations**, lower opt-out/churn, and higher **helpful re-engagements per push**. *(All numbers in the cohort simulator are clearly labeled synthetic — not empirical Wysa benchmarks.)*
-
-### Production A/B Experiment Plan
-
-| Element | Specification |
-|---|---|
-| **Hypothesis** | Privacy-safe, backoff-aware nudges will lift **Helpful Re-engagement per Push** by `>= 15%` relative and cut **OS notification opt-outs** by `>= 20%` vs. fixed generic check-ins, with zero safety regressions. |
-| **Randomization** | **User-level** (prevents cross-push contamination), stratified by lifecycle state (Daily / Drift / Quiet) and baseline distress tier. 50/50 Control vs. QuietPulse (+ optional 10% no-nudge holdout for incrementality). |
-| **Duration & Power** | **28 days minimum** (+14d cooldown observation so novelty fades), sized for 80% power (`α = 0.05`) and non-inferiority on opt-out/churn guardrails. |
-| **Qualitative Pairing** | 1-tap micro-survey (*"Felt helpful / Neutral / Too intrusive"*) plus **12 short interviews** specifically targeting quiet users who snoozed or muted reminders. |
-| **Kill-Switch Triggers** | **Immediate rollback** if: (1) `>= 1` confirmed automated push fires after a crisis-flagged session; (2) any sensitive term appears in lock-screen payload logs; (3) notification opt-outs spike `> +15%` relative vs. Control for 72h; or (4) clinical ops raises a concern. |
+On timing, nudges aim near the user's preferred active hour (+/- 1 hour). If someone usually opens the app at 1:00 AM because they can't sleep (like **Rohan** in the simulator), the engine doesn't ping them at 1:00 AM. It shifts the reminder to **9:00 PM**, before quiet hours start. If the user opens Wysa on their own first, the queued nudge gets canceled.
 
 ---
 
-## 9. Explicit Assumptions, V1 Trade-offs & Rollout Plan
+## How nudges change: daily users vs. quiet users
 
-### Explicit Assumptions
-1. **Synthetic data only:** All 7 personas, chat snippets, and cohort simulations are fabricated to demonstrate logic and trade-offs.
-2. **Shared-device privacy risk is widespread:** Especially across shared family devices and workplace stigma contexts, so lock-screen redaction defaults **ON**.
-3. **Upstream clinical safety:** The client-side regex classifier in `src/engine/classifier.ts` is strictly a transparent demo stand-in. Production crisis-adjacent flags must come from Wysa's clinically validated safety models with human escalation.
-4. **Coached/B2B care window:** Assumed a 24h post-session hold applies where users have human therapist/coaching sessions (self-serve users bypass this rule).
-5. **Healthy graduation exists:** Reduced usage following positive mood trends represents success, not churn.
+A simple "active vs. inactive" split misses too much. These are the main cases I modeled across the 7 personas:
 
-### V1 Scope Trade-offs (What Was Cut & Why)
-- **Cut: Black-box LLM-generated push copy.** Unaudited generative notifications risk hallucinated advice, tone slips, or accidental chat-quote leaks. V1 uses clinically reviewable two-layer templates.
-- **Cut: RL / contextual bandits in V1.** Hard to audit and fragile on cold-start users. Deterministic weighted scoring ships faster, debugs cleanly, and produces clean baseline data first.
-- **Accepted: Lower raw push volume & curiosity CTR.** Privacy-safe previews sacrifice sensational hooks in exchange for user trust and lower opt-out rates.
-- **Cut: SMS / WhatsApp outreach.** Higher consent burden and intrusion; V1 stays strictly within OS push → silent in-app card → optional monthly email.
-
-### 3-Phase Rollout Plan
-1. **Phase 1 · Weeks 1–2 (Shadow Mode & Clinical Audit):** Run the 4-stage engine silently alongside existing notifications. Measure what % of current pushes would have been suppressed, deferred, or redacted, and review flagged edge cases with Wysa's clinical team.
-2. **Phase 2 · Weeks 3–6 (Safe Pilot & A/B Test):** Launch stratified 50/50 test (excluding acute-crisis tiers from experimental copy) with live kill-switches, opt-in rhythm controls, and 1-tap helpfulness feedback.
-3. **Phase 3 · Post-Validation (Timing Optimization & Localization):** Only after safety and annoyance guardrails hold, test lightweight contextual bandits strictly *inside* the Stage 1–2 hard guardrails, plus Hindi/Hinglish and tone preferences (*warm & gentle* vs. *brief & practical*).
-
-### Open Questions for Clinical, Design & Engineering Teams
-- What exact cool-off period after a crisis-adjacent chat should trigger re-entry — and should it require clinician sign-off or explicit user opt-in?
-- How do OS-level notification summaries (iOS Apple Intelligence / Android summaries) interact with two-layer privacy-safe previews?
-- For insomnia users, should an opted-in *sleep-aid mode* cleanly allow evening wind-down prompts without loosening broader quiet-hour protections?
-- How can we distinguish OS Focus Mode batch-clears from genuine user disengagement/ignores?
+| User state | Example persona | Cap | What changes | Channel |
+|---|---|---|---|---|
+| Daily Anchor | Aarav (6/7d active, finishes tools) | 3/wk | Light habit prompt; skip days he opens on his own | Push at 8 PM |
+| Situational Tool User | Dynamic (high completion, fewer chats) | 3/wk | Points straight to their go-to exercise | Push at preferred hour |
+| Early Drift (3-6d) | Meera (quiet after work stress) | 2/wk | Soft continuity, zero guilt; theme only inside app | Push (safe preview) |
+| Deep Quiet (7-20d) | Rohan (18d quiet, 2 ignores, 1 AM user) | 1/wk | Gives permission to step away; 30s fresh start | Push moved to 9 PM |
+| Auto-Paused | Ananya (4 ignored pushes in a row) | 0 | Stops chasing silence; waits for her to return | Paused / optional email |
+| Dormant (21d+) | Dynamic | 1/21d | Simple "set my rhythm" preference check | Optional email / paused |
+| Healthy Graduation | Priya (8 -> 3 chats, feeling steady) | 1 note | Congratulates progress, then drops to light mode | One card, then quiet |
+| Safety-Gated | Kabir (acute distress flag) | 0 | Pauses all automated pushes; calm help in-app | In-app only |
+| Cold Start | Sam (Day 2, 1 short chat) | 2/wk | Asks preferred rhythm instead of guessing | Push / in-app prompt |
 
 ---
 
-## 10. Honest AI Usage Log (Per JD Instructions)
+## Measuring whether nudges help or annoy
 
-- **Where AI helped:** Brainstorming edge-case personas, scaffolding the React/TypeScript/Tailwind prototype and Vitest test suite, drafting initial two-layer copy variations, and structuring the seeded synthetic cohort model.
-- **What was checked & revised:**
-  - Wrote automated unit tests (`src/engine/__tests__/evaluator.test.ts`, **16/16 passing**) verifying that **all 63 `(template × theme)` lock-screen previews** contain zero forbidden sensitive, diagnostic, or guilt terms — catching and removing words like *"anxious"*, *"streak"*, *"miss you"*, and raw chat cues.
-  - Revised midnight-wrapping quiet-hours math so a **1:00 AM insomnia user** shifts safely to **9:00 PM** (before quiet hours) instead of triggering at midnight or 8:00 AM.
-  - Added **Healthy Graduation** and **Human Therapist `< 24h`** states after checking where standard churn/retention logic breaks down in mental health.
-  - Fixed Vite asset paths (`base: './'`) so static deployment works cleanly on any host or subpath.
-  - Diagnosed GitHub Actions runner queue delays via the GitHub API and deployed the production bundle directly to Vercel (**HTTP 200 verified**).
-- **What was rejected:**
-  - Rejected wiring a live LLM API to generate notification text (unsafe to ship unaudited in mental health, adds latency/cost, and breaks zero-key reviewer testing).
-  - Rejected inventing fake "Wysa uplift benchmarks" — replaced with an explicitly labeled, reproducible synthetic cohort model with adjustable assumption sliders.
+If you only measure push open rate, you end up rewarding clickbait. Here's how I'd evaluate this instead:
+
+- **Main metric:** **Helpful Re-engagement Rate.** Out of delivered nudges, how many lead within 24 hours to a completed chat or tool *without* a quick dismiss or negative feedback?
+- **Supporting signals:** Tool completion after tapping, how many users keep their chosen reminder rhythm, and opens inside safe hours.
+- **Guardrails (things that can't get worse):** OS notification mutes/opt-outs, 48-hour uninstalls right after a push, quick dismissals (< 3 seconds), `"Too often"` taps, and **distress-flag push violations = 0**.
+- **Metrics I'd avoid optimizing:** raw CTR alone, streak length, and total chat minutes (longer chats aren't always healthier).
+
+In the **Insights & Experiment** tab, I built a seeded 1,000-user, 30-day simulation comparing daily "growth-style" pushes, generic fixed-time check-ins, and QuietPulse. You can drag sliders for fatigue sensitivity, privacy sensitivity, distress share, and graduation share. The point isn't to pretend those numbers are real Wysa results (they aren't), but to make the trade-off visible: QuietPulse intentionally sends fewer pushes and skips flashy lock-screen hooks so it gets zero safety violations, fewer opt-outs, and more helpful sessions *per push*.
+
+### How I'd test it for real
+- **Hypothesis:** Compared with generic fixed-time check-ins, QuietPulse lifts helpful re-engagements per push by at least 15% relative and cuts notification opt-outs by at least 20%, with no safety regressions.
+- **Setup:** User-level randomization, 50/50 split stratified by lifecycle state and baseline distress tier (plus a 10% holdout if volume allows). Run for **28 days** plus a 14-day cooldown lookback so novelty effects wash out.
+- **Qualitative check:** Pair the numbers with a 1-tap micro-prompt (*"Helpful / Neutral / Too much"*) and about 12 short interviews, specifically including quiet users who muted or ignored reminders.
+- **When to roll back immediately:**
+  - Even 1 confirmed automated push sent after a crisis-flagged session.
+  - Any sensitive keyword showing up in lock-screen payload logs.
+  - Opt-outs rising more than 15% relative to control over 72 hours.
+  - Any red flag raised by the clinical team.
+
+---
+
+## Assumptions, cuts, and next steps
+
+### Assumptions I'm making
+1. All personas, chats, and cohort numbers are synthetic.
+2. Many users share phones or work around other people, so lock-screen privacy should start ON rather than being buried in settings.
+3. The keyword tagger in `src/engine/classifier.ts` is just a stand-in so the demo runs offline without API keys. Production crisis detection must use Wysa's clinically validated models.
+4. The 24-hour post-therapist hold applies to coached/B2B plans where Wysa knows a human session happened.
+5. Lower usage paired with a steady positive trend often means the user is doing better, not churning.
+
+### What I left out of V1 (on purpose)
+- **LLM-generated push text:** too risky to send unaudited messages in mental health, and it breaks offline predictability. Reviewed templates are safer to ship first.
+- **Reinforcement learning / bandits:** hard to inspect and shaky with cold-start data. Simple weighted rules let you see why everything happened and collect clean baseline logs first.
+- **WhatsApp / SMS:** much higher intrusion and consent bar. V1 sticks to push, silent in-app cards, and optional email.
+- **High raw push volume:** I accepted fewer total notifications and lower curiosity CTR in exchange for fewer mutes and better trust.
+
+### Rollout path
+1. **Weeks 1-2 (Shadow mode):** Run the rules alongside current notifications without changing what users receive. See how many live pushes would be blocked, delayed, or redacted, and review edge cases with clinical folks.
+2. **Weeks 3-6 (Safe pilot):** Run the 50/50 test on non-crisis cohorts with live kill-switches and easy snooze/rhythm controls.
+3. **Later:** Once guardrails hold, test lighter contextual timing tweaks *inside* the same hard safety rules, plus tone choices (*warm* vs. *brief*) and Hindi/Hinglish copy.
+
+### Open questions I'd bring to clinical and engineering
+- After a crisis-adjacent chat, how long should automated check-ins stay paused, and who clears re-entry (clinician sign-off or user opt-in)?
+- How do iOS/Android AI notification summaries treat two-layer privacy-safe previews?
+- Should an explicit "sleep help" mode let insomnia users opt into later evening prompts without loosening quiet hours for everyone else?
+- Is there a reliable way to separate OS Focus-mode clears from a user genuinely ignoring a reminder?
+
+---
+
+## How I used AI (honest log)
+
+- **Where it helped:** Brainstorming tricky user personas, scaffolding the React/TypeScript/Tailwind app and Vitest tests, drafting starting copy variations, and wiring up the seeded cohort simulator.
+- **What I checked, fixed, or changed:**
+  - Added a unit test checking all 63 lock-screen `(template x theme)` outputs against a forbidden-word list, and stripped words like *anxious*, *streak*, *miss you*, and chat references.
+  - Caught a quiet-hours edge case where a 1:00 AM sleep user would get pushed at midnight or 8:00 AM, and shifted it safely to 9:00 PM instead.
+  - Added the **Healthy Graduation** and **Therapist session < 24h** states after realizing standard retention rules miss both.
+  - Set relative Vite paths (`base: './'`) for static hosting, spotted that GitHub Actions runs were stuck queued on my account via the API, and deployed straight to Vercel instead.
+  - Rewrote this brief to be clearer, more direct, and stripped out filler.
+- **What I rejected:**
+  - Adding a live LLM API call to write notifications on the fly (unsafe without clinical review and breaks zero-key testing).
+  - Using fake "Wysa uplift" stats. I kept the cohort simulator clearly marked synthetic with editable assumptions instead.
